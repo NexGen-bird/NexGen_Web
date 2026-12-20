@@ -738,3 +738,21 @@ def get_transactionspagedataqa():
 
     except Exception as e:
        apputils.snack("red",f"Error fetching user: {e}, Re-Login")
+
+def update_transactions(txn_id, updates):
+    isinternet = apputils.is_internet_available()
+    print("from Supbase --> ", txn_id,"updates -->",updates)
+    try:
+        user = check_user_login()
+
+        if not user:
+            session_timeout()
+            apputils.snack("red","No active session. Please Re-login.")
+        elif not isinternet:
+            apputils.snack("red", "No Internet Connection.")
+        else:
+            response = supabase.table("Transactions").update(updates).eq("id", txn_id).execute()
+            return response.data
+
+    except Exception as e:
+       apputils.snack("red",f"Error fetching user: {e}, Re-Login")

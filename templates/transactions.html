@@ -4,6 +4,7 @@
 
 {% block content %}
 <div class="container-fluid">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
     <div class="row">
         <div class="col-12">
             <div class="d-flex justify-content-between align-items-center mb-4">
@@ -50,6 +51,7 @@
                                     <th>Transaction Made to</th>
                                     <th>Summary</th>
                                     <th>Receipt</th>
+                                    <th>Edit</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -61,7 +63,10 @@
                                             <div class="customer-avatar me-3">
                                                 <div class="bg-gradient-primary rounded-circle d-flex align-items-center justify-content-center" 
                                                      style="width: 40px; height: 40px;">
-                                                    <img class="rounded-circle d-flex align-items-center justify-content-center" style="width: 40px; height: 40px;" src="{{ transaction['profile_image'].replace('assets/img', '/static/images') if 'assets' in transaction['profile_image'] else transaction['profile_image'] }}">
+                                                    <img class="rounded-circle d-flex align-items-center justify-content-center"
+                                                         style="width: 40px; height: 40px; object-fit: cover;"
+                                                         loading="lazy" decoding="async"
+                                                         src="{{ transaction['profile_image'].replace('assets/img', '/static/images') if 'assets' in transaction['profile_image'] else transaction['profile_image'] }}">
                                                      <!-- <img class="rounded-circle d-flex align-items-center justify-content-center" src="static/images/male.jpg"> -->
                                                     <!-- <span class="text-white fw-bold">{{ transaction.name.upper()[0] }}</span> -->
                                                 </div>
@@ -78,7 +83,9 @@
                                         </span>
                                     </td>
                                     <td class="fw-semibold {{'text-success' if transaction.transaction_type == 'Credit' else 'text-danger'}}">{{ transaction.transaction_type }}</td>
-                                    <td class="fw-semibold {{'text-success' if transaction.transaction_type == 'Credit' else 'text-danger'}}">₹{{ "%.2f"|format(transaction.amount) }}</td>
+                                    <td class="fw-semibold {{'text-success' if transaction.transaction_type == 'Credit' else 'text-danger'}}">
+                                        <div class="fw-semibold">₹{{ "%.2f"|format(transaction.amount) }}</div>
+                                        <small class="text-muted">{{ '-' if transaction.payment_method != 'Partial' else '₹' ~ (transaction.amount_upi or 0) ~ ' + ₹' ~ (transaction.amount_cash or 0) }}</small></td>
                                     <td>
                                         <span class="badge bg-secondary">{{ transaction.payment_method }}</span>
                                     </td>
@@ -111,10 +118,36 @@
                                             
                                         </div>
                                     </td>
+                                    <td>
+                                        <button type="button" class="btn btn-outline-warning btn-sm" title="Edit"
+                                                onclick="openEditModal(this)"
+                                                data-id="{{ transaction.id }}"
+                                                data-name="{{ transaction.name }}"
+                                                data-date="{{ transaction.transaction_date | format_date }}"
+                                                data-date-raw="{{ transaction.transaction_date }}"
+                                                data-for="{{ transaction.transaction_for }}"
+                                                data-type="{{ transaction.transaction_type }}"
+                                                data-to="{{ transaction.transaction_made_to or '' }}"
+                                                data-desc="{{ transaction.description or '' }}"
+                                                data-receipt="{{ transaction.receipt_id or '' }}"
+                                                data-method="{{ transaction.payment_method }}"
+                                                data-amount="{{ transaction.amount }}"
+                                                data-cash="{{ transaction.amount_cash or 0 }}"
+                                                data-upi="{{ transaction.amount_upi or 0 }}">
+                                            <i class="fas fa-pencil-alt"></i>
+                                        </button>
+                                    </td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
+                    </div>
+
+                    <!-- Show more -->
+                    <div class="text-center p-3 border-top">
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="showMoreBtn" onclick="showMore()">
+                            Show more
+                        </button>
                     </div>
 
                     <!-- Pagination -->
@@ -170,37 +203,249 @@
         </div>
     </div>
 </div>
+
+<!-- Edit Transaction Modal -->
+<div class="modal fade" id="editModal" tabindex="-1" aria-labelledby="editModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-gradient-primary text-white">
+                <h5 class="modal-title" id="editModalLabel"><i class="fas fa-pencil-alt me-2"></i>Edit Transaction</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <!-- Read-only details -->
+                <div class="border rounded p-3 mb-3 bg-light small">
+                    <div class="row g-2">
+                        <div class="col-6"><span class="text-muted">Name:</span> <strong id="e_name"></strong></div>
+                        <div class="col-6"><span class="text-muted">For:</span> <strong id="e_for"></strong></div>
+                        <div class="col-6"><span class="text-muted">Made to:</span> <strong id="e_to"></strong></div>
+                        <div class="col-6"><span class="text-muted">Receipt:</span> <strong id="e_receipt"></strong></div>
+                        <div class="col-12"><span class="text-muted">Description:</span> <strong id="e_desc"></strong></div>
+                    </div>
+                </div>
+
+                <!-- Editable fields -->
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Transaction Date *</label>
+                        <input type="datetime-local" class="form-control" id="e_datetime" step="1">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Type *</label>
+                        <select class="form-select" id="e_txntype">
+                            <option value="Credit">Credit</option>
+                            <option value="Debit">Debit</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Payment Method *</label>
+                        <select class="form-select" id="e_method" onchange="onEditMethodChange()">
+                            <option value="Cash">Cash</option>
+                            <option value="UPI">UPI</option>
+                            <option value="Partial">Partial</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Amount *</label>
+                        <input type="number" class="form-control" id="e_amount" step="1" min="1">
+                    </div>
+                    <div class="col-md-6" id="e_cashDiv" style="display:none;">
+                        <label class="form-label fw-semibold">Cash Amount</label>
+                        <input type="number" class="form-control" id="e_cash" step="1" min="0">
+                    </div>
+                    <div class="col-md-6" id="e_upiDiv" style="display:none;">
+                        <label class="form-label fw-semibold">UPI Amount</label>
+                        <input type="number" class="form-control" id="e_upi" step="1" min="0">
+                    </div>
+                    <div class="col-12">
+                        <div class="text-danger small" id="e_error"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-gradient-primary" id="e_saveBtn" onclick="saveTransactionEdit()">
+                    <i class="fas fa-save me-1"></i>Save Changes
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
 <script>
-function filterTransactions() {
-    const searchInput = document.getElementById('searchInput');
-    const filter = searchInput.value.toUpperCase();
-    const table = document.querySelector('table tbody');
-    const rows = table.querySelectorAll('tr');
+/* ---------- Paging + search ---------- */
+const PAGE_SIZE = 50;
+let visibleCount = PAGE_SIZE;
 
-    rows.forEach(row => {
-        const cells = row.querySelectorAll('td');
-        let match = false;
-        
-        cells.forEach(cell => {
-            if (cell.textContent.toUpperCase().includes(filter)) {
-                match = true;
-            }
-        });
-        
-        row.style.display = match ? '' : 'none';
-    });
+function allRows() {
+    return document.querySelectorAll('table tbody tr');
 }
 
+function applyPaging() {
+    const rows = allRows();
+    rows.forEach((row, i) => {
+        row.style.display = i < visibleCount ? '' : 'none';
+    });
+    const btn = document.getElementById('showMoreBtn');
+    if (btn) {
+        const remaining = rows.length - visibleCount;
+        btn.parentElement.style.display = remaining > 0 ? '' : 'none';
+        btn.textContent = `Show more (${Math.max(remaining, 0)} remaining)`;
+    }
+}
 
+function showMore() {
+    const btn = document.getElementById('showMoreBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Loading...';
 
-// Add search on enter key
-document.getElementById('searchInput').addEventListener('keyup', function(event) {
+    // Let the browser paint the spinner first, then reveal the next rows
+    requestAnimationFrame(() => setTimeout(() => {
+        visibleCount += PAGE_SIZE;
+        applyPaging();          // resets the button text
+        btn.disabled = false;
+    }, 250));
+}
+
+function filterTransactions() {
+    const filter = document.getElementById('searchInput').value.trim().toUpperCase();
+
+    if (!filter) {            // empty search -> back to paged view
+        applyPaging();
+        return;
+    }
+
+    // searching: check ALL rows, hide the "Show more" button
+    allRows().forEach(row => {
+        const match = row.textContent.toUpperCase().includes(filter);
+        row.style.display = match ? '' : 'none';
+    });
+    const btn = document.getElementById('showMoreBtn');
+    if (btn) btn.parentElement.style.display = 'none';
+}
+
+// Search on Enter key
+document.getElementById('searchInput').addEventListener('keyup', function (event) {
     if (event.key === 'Enter') {
         filterTransactions();
     }
 });
+
+document.addEventListener('DOMContentLoaded', function () {
+    applyPaging();
+});
+
+/* ---------- Edit transaction (same pattern as customer profile modal) ---------- */
+let editTxnId = null;
+
+// '2025-11-26T06:41:42' (or '2025-11-26 06:41:42') -> value accepted by <input type="datetime-local">
+function toDateTimeLocal(raw) {
+    if (!raw) return '';
+    return String(raw).replace(' ', 'T').slice(0, 19);
+}
+
+function openEditModal(btn) {
+    // Open the modal first, exactly like viewCustomerDetails() does
+    const modal = new bootstrap.Modal(document.getElementById('editModal'));
+    modal.show();
+
+    // Then fill the fields
+    const d = btn.dataset;
+    editTxnId = d.id;
+
+    document.getElementById('e_name').textContent = d.name;
+    document.getElementById('e_for').textContent = d.for;
+    document.getElementById('e_to').textContent = d.to || '-';
+    document.getElementById('e_receipt').textContent = d.receipt || '-';
+    document.getElementById('e_desc').textContent = d.desc || '-';
+
+    document.getElementById('e_datetime').value = toDateTimeLocal(d.dateRaw);
+    document.getElementById('e_txntype').value = d.type;
+    document.getElementById('e_method').value = d.method;
+    document.getElementById('e_amount').value = d.amount;
+    document.getElementById('e_cash').value = d.cash;
+    document.getElementById('e_upi').value = d.upi;
+    document.getElementById('e_error').textContent = '';
+
+    onEditMethodChange();
+}
+
+function onEditMethodChange() {
+    const isPartial = document.getElementById('e_method').value === 'Partial';
+    document.getElementById('e_cashDiv').style.display = isPartial ? 'block' : 'none';
+    document.getElementById('e_upiDiv').style.display = isPartial ? 'block' : 'none';
+    document.getElementById('e_error').textContent = '';
+}
+
+// Auto-fill UPI = Amount - Cash while typing
+['e_amount', 'e_cash'].forEach(id => {
+    document.getElementById(id).addEventListener('input', function () {
+        if (document.getElementById('e_method').value !== 'Partial') return;
+        const amount = parseFloat(document.getElementById('e_amount').value) || 0;
+        const cash = parseFloat(document.getElementById('e_cash').value) || 0;
+        document.getElementById('e_upi').value = Math.max(amount - cash, 0);
+    });
+});
+
+function validateEdit() {
+    const err = document.getElementById('e_error');
+    const method = document.getElementById('e_method').value;
+    const amount = parseFloat(document.getElementById('e_amount').value) || 0;
+    const cash = parseFloat(document.getElementById('e_cash').value) || 0;
+    const upi = parseFloat(document.getElementById('e_upi').value) || 0;
+
+    err.textContent = '';
+    if (!document.getElementById('e_datetime').value) {
+        err.textContent = 'Transaction date is required';
+        return false;
+    }
+    if (amount <= 0) {
+        err.textContent = 'Amount must be greater than 0';
+        return false;
+    }
+    if (method === 'Partial' && Math.abs(amount - (cash + upi)) > 0.001) {
+        err.textContent = `Amount (₹${amount}) must equal Cash (₹${cash}) + UPI (₹${upi}) = ₹${cash + upi}`;
+        return false;
+    }
+    return true;
+}
+
+async function saveTransactionEdit() {
+    if (!validateEdit()) return;
+
+    const method = document.getElementById('e_method').value;
+    const payload = {
+        transaction_date: document.getElementById('e_datetime').value,
+        transaction_type: document.getElementById('e_txntype').value,
+        payment_method: method,
+        amount: document.getElementById('e_amount').value,
+        amount_cash: method === 'Partial' ? document.getElementById('e_cash').value : 0,
+        amount_upi: method === 'Partial' ? document.getElementById('e_upi').value : 0,
+    };
+
+    const saveBtn = document.getElementById('e_saveBtn');
+    saveBtn.disabled = true;
+
+    try {
+        const res = await fetch(`/edit-transaction/${encodeURIComponent(editTxnId)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const result = await res.json();
+
+        if (result.status === 'success') {
+            location.reload();
+        } else {
+            document.getElementById('e_error').textContent = result.message || 'Update failed';
+        }
+    } catch (e) {
+        document.getElementById('e_error').textContent = 'Error: ' + e;
+    } finally {
+        saveBtn.disabled = false;
+    }
+}
 </script>
 {% endblock %}

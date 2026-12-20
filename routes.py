@@ -980,7 +980,7 @@ def subcriptions():
 @app.route('/api/dashboard-data')
 def dashboard_data():
     if not is_login_valid():
-        return jsonify({'error': 'Unauthorized'}), 401
+        return redirect(url_for('login'))
     
     # Last 3 months P&L data
     months_pnl = []
@@ -1036,7 +1036,7 @@ def dashboard_data():
 @app.route('/api/lockers')
 def locker_info():
     if not is_login_valid():
-        return jsonify({'error': 'Unauthorized'}), 401
+        return redirect(url_for('login'))
     occupied_lockers_data = []
     # Get all lockers with their assignment info
     query = """
@@ -1121,7 +1121,8 @@ def _period_end(start):
 
 @app.route("/monthly-summary")
 def monthly_summary():
-    # Replace table name if yours differs
+    if not is_login_valid():
+        return redirect(url_for('login'))
     rows = get_transactionspagedata()
 
     periods = {}
@@ -1167,8 +1168,111 @@ def monthly_summary():
         p["txns"].append({**t, "dt": dt, "is_credit": is_credit, "is_investment": is_investment})
         
     period_list = sorted(periods.values(), key=lambda x: x["key"], reverse=True)
+    print("Test --> ", period_list)
     for p in period_list:
         p["profit"] = p["collections"] - p["expenses"]
         p["txns"].sort(key=lambda x: x["dt"], reverse=True)
 
     return render_template("monthly_summary.html", months=period_list)
+
+
+from datetime import datetime   # add at the top of your file if not already imported
+
+TXN_TYPE_TO_DB = {"Credit": "IN", "Debit": "OUT"}
+
+@app.route("/edit-transaction/<txn_id>", methods=["POST"])
+def edit_transaction1(txn_id):
+    # Need To work on this method more to make sure this works UI already made just need few adjustments...
+    # add your existing login check / decorator here
+    data = request.get_json(silent=True) or {}
+    print("inside edit txn -->", data)
+
+    method = (data.get("payment_method") or "").strip()
+    if method not in ("Cash", "UPI", "Partial"):
+        return jsonify(status="error", message="Invalid payment method"), 400
+
+    # Type: UI sends Credit/Debit, DB stores IN/OUT
+    ui_type = (data.get("transaction_type") or "").strip()
+    if ui_type not in TXN_TYPE_TO_DB:
+        return jsonify(status="error", message="Invalid type"), 400
+    db_txn_type = TXN_TYPE_TO_DB[ui_type]
+
+    # Date, e.g. '2025-11-26T06:41' or '2025-11-26T06:41:42'
+    try:
+        print("Date received --> ",data.get("transaction_date"))
+        new_dt = datetime.fromisoformat((data.get("transaction_date") or "").strip())
+        print("New Date --> ", new_dt)
+    except ValueError:
+        return jsonify(status="error", message="Invalid date"), 400
+
+    try:
+        amount = int(round(float(data.get("amount"))))
+        cash = int(round(float(data.get("amount_cash") or 0)))
+        upi = int(round(float(data.get("amount_upi") or 0)))
+        print("inside 2 edit txn -->")
+
+    except (TypeError, ValueError):
+        return jsonify(status="error", message="Invalid amount"), 400
+
+    if amount < 0:
+        return jsonify(status="error", message="Amount must be greater than 0"), 400
+
+    if method == "Partial":
+        if cash + upi != amount:
+            return jsonify(status="error",
+                           message="Amount must equal Cash + UPI"), 400
+    else:
+        cash, upi = 0, 0   # matches how non-partial rows are stored today
+
+    try:
+        print("inside 3 edit txn -->")
+
+        new_values = {
+            "transaction_date": new_dt.strftime("%Y-%m-%dT%H:%M:%S"),
+            "transaction_type": db_txn_type,          # IN / OUT
+            "payment_method": method,
+            "amount": amount,
+            "amount_cash": cash,
+            "amount_upi": upi,
+        }
+
+        update_transactions(txn_id, new_values)
+
+        print({"txn_id": txn_id, **new_values})
+    except Exception as e:
+        print(e)
+        return jsonify(status="error", message=str(e)), 500
+
+    return jsonify(status="success")
+
+@app.route('/subcriptions/edit/<receiptid>', methods=['POST'])
+def edit_subscription(receiptid):
+    try:
+        plan = int(request.form['planduerationid'])
+        start = request.form['planstartdate']
+        end = request.form['planexpirydate']
+
+        if plan not in (1, 2, 3, 4, 5, 6):
+            raise ValueError("Invalid plan type")
+        start_d = datetime.strptime(start, '%Y-%m-%d').date()
+        end_d = datetime.strptime(end, '%Y-%m-%d').date()
+        if end_d < start_d:
+            raise ValueError("End date cannot be before start date")
+
+        update = {
+            'planduerationid': plan,
+            'planstartdate': start,
+            'planexpirydate': end,
+            'isactive': 1 if end_d >= date.today() else 0,
+        }
+        result = supabase.table('subscription').update(update) \
+                    .eq('receiptid', receiptid).execute()
+
+        if not result.data:
+            raise ValueError("Receipt not found")
+
+        count = len(result.data)
+        flash(f'Updated {count} subscription entr{"y" if count == 1 else "ies"} for receipt {receiptid}.', 'success')
+    except Exception as e:
+        flash(f'Update failed: {e}', 'danger')
+    return redirect(url_for('subcriptions'))
